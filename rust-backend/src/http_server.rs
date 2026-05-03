@@ -2,6 +2,7 @@ use crate::aggregator::Aggregator;
 use crate::filter::SlidingWindowFilter;
 use crate::sensor::{AggregatedDataResponse, FilterConfig, SystemStatus};
 use crate::storage::Storage;
+use crate::validator::{Validator, ViolationStats};
 use crate::zmq_receiver::ZmqReceiver;
 use http_body_util::Full;
 use hyper::body::Bytes;
@@ -21,6 +22,7 @@ pub struct HttpServer {
     storage: Arc<Storage>,
     aggregator: Arc<Aggregator>,
     filter: Arc<RwLock<SlidingWindowFilter>>,
+    validator: Arc<Validator>,
     zmq_receiver: Arc<RwLock<Option<ZmqReceiver>>>,
     running: Arc<RwLock<bool>>,
 }
@@ -31,12 +33,14 @@ impl HttpServer {
         storage: Arc<Storage>,
         aggregator: Arc<Aggregator>,
         filter: Arc<RwLock<SlidingWindowFilter>>,
+        validator: Arc<Validator>,
     ) -> Self {
         Self {
             port,
             storage,
             aggregator,
             filter,
+            validator,
             zmq_receiver: Arc::new(RwLock::new(None)),
             running: Arc::new(RwLock::new(false)),
         }
@@ -66,6 +70,7 @@ impl HttpServer {
         let storage = self.storage.clone();
         let aggregator = self.aggregator.clone();
         let filter = self.filter.clone();
+        let validator = self.validator.clone();
         let zmq_receiver = self.zmq_receiver.clone();
         let running = self.running.clone();
 
@@ -79,6 +84,7 @@ impl HttpServer {
                     let storage = storage.clone();
                     let aggregator = aggregator.clone();
                     let filter = filter.clone();
+                    let validator = validator.clone();
                     let zmq_receiver = zmq_receiver.clone();
 
                     tokio::spawn(async move {
@@ -89,6 +95,7 @@ impl HttpServer {
                                 storage.clone(),
                                 aggregator.clone(),
                                 filter.clone(),
+                                validator.clone(),
                                 zmq_receiver.clone(),
                             )
                         });
@@ -126,6 +133,7 @@ async fn handle_request(
     storage: Arc<Storage>,
     aggregator: Arc<Aggregator>,
     filter: Arc<RwLock<SlidingWindowFilter>>,
+    validator: Arc<Validator>,
     zmq_receiver: Arc<RwLock<Option<ZmqReceiver>>>,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
     let response = match (req.method(), req.uri().path()) {
@@ -282,6 +290,110 @@ async fn handle_request(
                 .status(StatusCode::OK)
                 .body(Full::new(Bytes::from(r#"{"status":"cleared"}"#)))
                 .unwrap()
+        }
+
+        (&Method::GET, "/api/alarms") => {
+            let active_alarms = validator.get_active_alarms();
+            let all_alarms = validator.get_all_alarms();
+            let stats = validator.get_violation_stats();
+
+            let body = serde_json::json!({
+                "active_alarms": active_alarms,
+                "all_alarms": all_alarms,
+                "stats": stats
+            });
+
+            Response::builder()
+                .status(StatusCode::OK)
+                .header("Content-Type", "application/json")
+                .body(Full::new(Bytes::from(body.to_string())))
+                .unwrap()
+        }
+
+        (&Method::GET, "/api/alarms/history") => {
+            let history = validator.get_alarm_history();
+
+            Response::builder()
+                .status(StatusCode::OK)
+                .header("Content-Type", "application/json")
+                .body(Full::new(Bytes::from(serde_json::to_string(&history).unwrap())))
+                .unwrap()
+        }
+
+        (&Method::GET, "/api/alarms/stats") => {
+            let stats = validator.get_violation_stats();
+
+            Response::builder()
+                .status(StatusCode::OK)
+                .header("Content-Type", "application/json")
+                .body(Full::new(Bytes::from(serde_json::to_string(&stats).unwrap())))
+                .unwrap()
+        }
+
+        (&Method::POST, "/api/alarms/acknowledge") => {
+            let whole_body = hyper::body::to_bytes(req.into_body()).await.unwrap();
+            let body_str = String::from_utf8(whole_body.to_vec()).unwrap();
+
+            #[derive(serde::Deserialize)]
+            struct AckRequest {
+                sensor_id: u32,
+            }
+
+            match serde_json::from_str::<AckRequest>(&body_str) {
+                Ok(req) => {
+                    let success = validator.acknowledge_alarm(req.sensor_id);
+                    Response::builder()
+                        .status(StatusCode::OK)
+                        .body(Full::new(Bytes::from(serde_json::json!({
+                            "acknowledged": success
+                        }).to_string())))
+                        .unwrap()
+                }
+                Err(_) => Response::builder()
+                    .status(StatusCode::BAD_REQUEST)
+                    .body(Full::new(Bytes::from(r#"{"error":"invalid request"}"#)))
+                    .unwrap(),
+            }
+        }
+
+        (&Method::DELETE, "/api/alarms") => {
+            let query_string = req.uri().query().unwrap_or("");
+
+            #[derive(serde::Deserialize)]
+            struct DeleteRequest {
+                sensor_id: Option<u32>,
+            }
+
+            let delete_request = if query_string.is_empty() {
+                DeleteRequest { sensor_id: None }
+            } else {
+                let params: std::collections::HashMap<_, _> = query_string
+                    .split('&')
+                    .filter_map(|s| {
+                        let mut parts = s.split('=');
+                        Some((parts.next()?, parts.next()?))
+                    })
+                    .collect();
+
+                DeleteRequest {
+                    sensor_id: params.get("sensor_id").and_then(|s| s.parse::<u32>().ok()),
+                }
+            };
+
+            if let Some(sensor_id) = delete_request.sensor_id {
+                let success = validator.clear_alarm(sensor_id);
+                Response::builder()
+                    .status(StatusCode::OK)
+                    .body(Full::new(Bytes::from(serde_json::json!({
+                        "cleared": success
+                    }).to_string())))
+                    .unwrap()
+            } else {
+                Response::builder()
+                    .status(StatusCode::BAD_REQUEST)
+                    .body(Full::new(Bytes::from(r#"{"error":"sensor_id required"}"#)))
+                    .unwrap()
+            }
         }
 
         _ => Response::builder()
