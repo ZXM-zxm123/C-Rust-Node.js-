@@ -85,6 +85,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         storage.clone(),
         aggregator.clone(),
         filter.clone(),
+        validator.clone(),
     ));
 
     let mut zmq_receiver = ZmqReceiver::new(
