@@ -1,0 +1,32 @@
+# C++ build artifacts
+cpp-hal/build/
+cpp-hal/CMakeFiles/
+cpp-hal/CMakeCache.txt
+cpp-hal/Makefile
+cpp-hal/cmake_install.cmake
+cpp-hal/*.o
+
+# Rust build artifacts
+rust-backend/target/
+rust-backend/Cargo.lock
+
+# Node.js artifacts
+node-api/node_modules/
+node-api/package-lock.json
+node-api/logs/*.log
+node-api/data/*.db
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Temporary files
+*.tmp
+*.bak
+*.orig

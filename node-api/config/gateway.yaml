@@ -1,0 +1,11 @@
+deviceId: gateway-001
+samplingIntervalMs: 1000
+reportingIntervalMs: 60000
+cloudEndpoint: http://localhost:8080/api/data
+mqttBroker: mqtt://localhost:1883
+mqttTopic: iot/gateway/data
+reportingProtocol: http
+enableOfflineCache: true
+maxOfflineBatches: 1000
+retryAttempts: 3
+retryDelayMs: 5000

@@ -1,0 +1,60 @@
+version: '3.8'
+
+services:
+  cpp-hal:
+    build:
+      context: ./cpp-hal
+      dockerfile: Dockerfile
+    container_name: iot-cpp-hal
+    environment:
+      - ZMQ_ADDRESS=tcp://cpp-hal:5555
+    volumes:
+      - ./cpp-hal/hal_config.ini:/app/hal_config.ini
+    networks:
+      - iot-network
+    depends_on:
+      - rust-backend
+
+  rust-backend:
+    build:
+      context: ./rust-backend
+      dockerfile: Dockerfile
+    container_name: iot-rust-backend
+    environment:
+      - ZMQ_ADDRESS=tcp://0.0.0.0:5555
+      - HTTP_PORT=3000
+      - DATABASE_PATH=/data/sensor_data.db
+    volumes:
+      - rust-data:/data
+    ports:
+      - "3000:3000"
+    networks:
+      - iot-network
+
+  node-api:
+    build:
+      context: ./node-api
+      dockerfile: Dockerfile
+    container_name: iot-node-api
+    environment:
+      - PORT=8080
+      - RUST_ENDPOINT=http://rust-backend:3000
+      - CONFIG_FILE=/app/config/gateway.yaml
+    volumes:
+      - ./node-api/config:/app/config
+      - node-data:/app/data
+      - ./node-api/logs:/app/logs
+    ports:
+      - "8080:8080"
+    networks:
+      - iot-network
+    depends_on:
+      - rust-backend
+
+networks:
+  iot-network:
+    driver: bridge
+
+volumes:
+  rust-data:
+  node-data:
